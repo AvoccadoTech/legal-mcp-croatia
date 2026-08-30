@@ -15,7 +15,15 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from . import format as fmt
-from .client import ANY_NOTICE, COURT_NOTICE, COURTS, EOglasnaClient, EOglasnaError
+from .client import (
+    ANY_NOTICE,
+    COMPANY_BANKRUPTCY,
+    COURT_NOTICE,
+    COURTS,
+    PERSONAL_BANKRUPTCY,
+    EOglasnaClient,
+    EOglasnaError,
+)
 from .models import (
     DownloadDocument,
     GetNotice,
@@ -44,8 +52,16 @@ def _get_client() -> EOglasnaClient:
     return _client
 
 
+_ENDPOINTS = {
+    NoticeSource.COURTS: COURT_NOTICE,
+    NoticeSource.ALL: ANY_NOTICE,
+    NoticeSource.COMPANY_BANKRUPTCIES: COMPANY_BANKRUPTCY,
+    NoticeSource.PERSONAL_BANKRUPTCIES: PERSONAL_BANKRUPTCY,
+}
+
+
 def _endpoint(source: NoticeSource) -> str:
-    return COURT_NOTICE if source is NoticeSource.COURTS else ANY_NOTICE
+    return _ENDPOINTS[source]
 
 
 def _download_root() -> Path:
@@ -70,6 +86,9 @@ def _download_root() -> Path:
         "Returns the notice UUID, court, case number, publication date, "
         "expiry date, the parties named, and a link to the public page. "
         "Use eoglasna_get_notice for the full record of one result.\n\n"
+        "Set source to 'company_bankruptcies' to see only corporate "
+        "insolvency proceedings — useful for checking whether a client's "
+        "counterparty or debtor has entered bankruptcy.\n\n"
         "The expiry date is when the notice leaves the board. It is not a "
         "procedural deadline and must never be presented as one."
     ),

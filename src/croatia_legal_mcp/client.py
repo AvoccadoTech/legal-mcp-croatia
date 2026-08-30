@@ -22,8 +22,14 @@ USER_AGENT = (
 
 # Endpoints. /court-notice carries court, caseNumber and caseType, which
 # /notice does not — so court searches use the richer endpoint.
+#
+# The bankruptcy paths are separate endpoints rather than a filter: caseType
+# is accepted as a query parameter on /court-notice and ignored, exactly like
+# the JSON `filter` object. These paths are the only way to narrow by type.
 COURT_NOTICE = "/api/v1/court-notice"
 ANY_NOTICE = "/api/v1/notice"
+COMPANY_BANKRUPTCY = "/api/v1/court-notice/legal-person-bankruptcy"
+PERSONAL_BANKRUPTCY = "/api/v1/court-notice/natural-person-bankruptcy"
 COURTS = "/api/v1/court/all"
 
 

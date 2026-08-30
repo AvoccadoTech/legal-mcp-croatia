@@ -17,15 +17,22 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class NoticeSource(str, Enum):
-    """Which boards to search.
+    """Which board to search.
 
-    COURTS uses /court-notice, which is the only endpoint returning the
-    court, case number and case type. ALL uses /notice, which spans courts,
-    institutions (FINA) and notaries but omits those three fields.
+    COURTS uses /court-notice, the only endpoint returning court, case number
+    and case type. ALL uses /notice, which also spans FINA and notary notices
+    but omits those three fields.
+
+    The two bankruptcy values are separate endpoints, not filters — caseType
+    is silently ignored as a query parameter. COMPANY_BANKRUPTCIES names only
+    legal persons, which also makes it the safe choice when results will be
+    shown on a screen.
     """
 
     COURTS = "courts"
     ALL = "all"
+    COMPANY_BANKRUPTCIES = "company_bankruptcies"
+    PERSONAL_BANKRUPTCIES = "personal_bankruptcies"
 
 
 class SortOrder(str, Enum):

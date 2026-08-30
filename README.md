@@ -58,7 +58,18 @@ Optional: set `EOGLASNA_DOWNLOAD_ROOT` to choose where downloaded PDFs go. It de
 | `eoglasna_download_notice_document` | Save one attached PDF locally and return its path |
 | `eoglasna_list_courts` | Every court and body publishing to the board, with codes |
 
-Search defaults to `/court-notice`, which is the only endpoint returning the court, case number and case type. Pass `source: "all"` to include FINA and notary notices, at the cost of those three fields.
+`eoglasna_search_notices` takes a `source`:
+
+| `source` | Endpoint | Use it for |
+|---|---|---|
+| `courts` *(default)* | `/court-notice` | Everything from courts, with court, case number and case type |
+| `all` | `/notice` | Also FINA and notary notices, but without those three fields |
+| `company_bankruptcies` | `/court-notice/legal-person-bankruptcy` | Corporate insolvency only — has a client's counterparty gone under? |
+| `personal_bankruptcies` | `/court-notice/natural-person-bankruptcy` | Consumer insolvency only |
+
+The bankruptcy views are separate endpoints rather than a filter, because `caseType` is another parameter the API accepts and ignores.
+
+`company_bankruptcies` names only legal persons, which makes it the one view safe to put on a screen in front of an audience.
 
 ---
 
