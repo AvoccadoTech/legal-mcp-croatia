@@ -9,16 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import random
-import time
 from typing import Any
 
 import httpx
 
+from .. import USER_AGENT
+from ..ratelimit import RateLimiter
+
 BASE_URL = "https://e-oglasna.pravosudje.hr"
-USER_AGENT = (
-    "legal-mcp-croatia/0.1 "
-    "(+https://github.com/AvoccadoTech/legal-mcp-croatia)"
-)
 
 # Endpoints. /court-notice carries court, caseNumber and caseType, which
 # /notice does not — so court searches use the richer endpoint.
@@ -31,29 +29,6 @@ ANY_NOTICE = "/api/v1/notice"
 COMPANY_BANKRUPTCY = "/api/v1/court-notice/legal-person-bankruptcy"
 PERSONAL_BANKRUPTCY = "/api/v1/court-notice/natural-person-bankruptcy"
 COURTS = "/api/v1/court/all"
-
-
-class RateLimiter:
-    """Token bucket, shared by every request this process makes."""
-
-    def __init__(self, rate_per_sec: float = 2.0, burst: int = 2) -> None:
-        self._rate = rate_per_sec
-        self._capacity = float(burst)
-        self._tokens = float(burst)
-        self._updated = time.monotonic()
-        self._lock = asyncio.Lock()
-
-    async def acquire(self) -> None:
-        async with self._lock:
-            while True:
-                now = time.monotonic()
-                elapsed = now - self._updated
-                self._tokens = min(self._capacity, self._tokens + elapsed * self._rate)
-                self._updated = now
-                if self._tokens >= 1.0:
-                    self._tokens -= 1.0
-                    return
-                await asyncio.sleep((1.0 - self._tokens) / self._rate)
 
 
 class EOglasnaError(RuntimeError):

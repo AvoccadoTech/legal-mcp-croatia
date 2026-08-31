@@ -1,4 +1,4 @@
-"""Smoke tests.
+"""Smoke tests for e-Oglasna.
 
 The offline tests guard the one thing that fails silently: query building.
 The live tests need no credentials — e-Oglasna is open — so they are marked
@@ -11,14 +11,14 @@ from datetime import date
 
 import pytest
 
-from croatia_legal_mcp.client import (
+from croatia_legal_mcp.eoglasna.client import (
     ANY_NOTICE,
     COMPANY_BANKRUPTCY,
     COURT_NOTICE,
     PERSONAL_BANKRUPTCY,
     EOglasnaClient,
 )
-from croatia_legal_mcp.models import NoticeSource, Page, SearchNotices, SortOrder
+from croatia_legal_mcp.eoglasna.models import NoticeSource, Page, SearchNotices, SortOrder
 
 
 def test_query_is_flat_not_a_json_filter():
@@ -57,7 +57,7 @@ def test_sources_map_to_distinct_endpoints():
     """Only /court-notice returns court, caseNumber and caseType, and the
     bankruptcy views are endpoints rather than filters — caseType is another
     parameter the API accepts and ignores."""
-    from croatia_legal_mcp.server import _endpoint
+    from croatia_legal_mcp.eoglasna.tools import _endpoint
 
     assert _endpoint(NoticeSource.COURTS) == COURT_NOTICE
     assert _endpoint(NoticeSource.ALL) == ANY_NOTICE
@@ -67,8 +67,20 @@ def test_sources_map_to_distinct_endpoints():
 
 
 @pytest.mark.live
-async def test_live_company_bankruptcies_name_only_legal_persons():
-    """The demo-safety guarantee: this view never shows a private individual."""
+async def test_live_company_bankruptcies_have_only_corporate_debtors():
+    """What this view actually guarantees — corrected 2026-08-31.
+
+    Every *debtor* here is a legal person; the view is filtered on
+    LEGAL_PERSON_BANKRUPTCY and that part holds. But other participants are
+    not filtered, and a natural person does appear: on a sample of 12 pages
+    the debtors were 100% corporate while one participant was a
+    `Zakonski zastupnik` — the bankrupt company's legal representative,
+    named, with an OIB.
+
+    The earlier assertion here (`kinds == {"LEGAL_PERSON"}`) passed for
+    months and then failed, because page 0 of a live board is whatever was
+    published in the last few minutes. It was asserting a coincidence.
+    """
     async with EOglasnaClient() as client:
         page = Page.model_validate(
             await client.get_json(
@@ -77,13 +89,18 @@ async def test_live_company_bankruptcies_name_only_legal_persons():
             )
         )
     assert page.content
-    kinds = {
+    case_types = {n.caseType for n in page.content if n.caseType}
+    assert case_types <= {"LEGAL_PERSON_BANKRUPTCY"}, f"unexpected: {case_types}"
+
+    debtor_kinds = {
         p.participantType
         for n in page.content
         for p in n.participants
-        if p.participantType
+        if p.debtor and p.participantType
     }
-    assert kinds == {"LEGAL_PERSON"}, f"unexpected participant types: {kinds}"
+    assert debtor_kinds <= {"LEGAL_PERSON", "NON_LEGAL_ENTITY"}, (
+        f"a natural person appears as debtor in the corporate view: {debtor_kinds}"
+    )
 
 
 @pytest.mark.live
