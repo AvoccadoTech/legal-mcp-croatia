@@ -155,7 +155,9 @@ Pass those to `sudreg_check_watchlist`. The report leads with what moved, says w
 Two honest limits, both stated in the output of the tool itself:
 
 - **The register says *that* a subject changed, not which field.** Compare `sudreg_get_subject` against your own record to see what moved.
-- **Open data is copied from the live register once each working day.** Something filed this morning may not appear until tomorrow. `sudreg_list_snapshots` says exactly how old the answer is, and a watchlist run pins every lookup to one snapshot so the whole report describes a single state.
+- **Open data is copied from the live register at 19:00 on working days.** Something filed this morning may not appear until tomorrow, and on a Monday the freshest snapshot is Friday — three days old. Every watchlist report prints the snapshot age on the first line rather than burying it, and pins every lookup in the run to that one snapshot so the whole report describes a single state.
+
+One word of caution about `register status`. It means *entered in the register*, not trading and not solvent: a company keeps status 1 for years while in bankruptcy. The output says "registered" rather than "active" for exactly that reason, and prints any running proceeding in bold next to it.
 
 ## What is *not* in this register
 
@@ -169,7 +171,22 @@ This is a replication API, not a lookup API. Of its 39 methods, exactly one — 
 
 `/promjene` looks like the obvious basis for a monitor and is the wrong one for this job: it is the change list for the *whole* register, meant to be diffed against the copy you already hold. For a firm watching a few dozen counterparties, one `/detalji_subjekta` call each is smaller, exact, and needs no stored copy.
 
-`/subjekti` accepts `tvrtka_naziv` and is the only server-side text filter the public API offers — and it carries identifiers but not the name, which lives in a separate table. So a name search resolves each candidate with a second call. `tests/test_sudreg.py` has a live test asserting that a nonsense name returns nothing, for the same reason e-Oglasna has one: a text filter that is accepted and ignored returns plausible rubbish.
+`/subjekti` accepts `tvrtka_naziv` and is the only server-side text filter the public API offers — and it carries identifiers but not the name, which lives in a separate table. So a name search resolves each candidate with a second call.
+
+**`tvrtka_naziv` is a SQL LIKE pattern with no implicit wildcards.** Verified live on 2026-08-31:
+
+```
+tvrtka_naziv=KOESTLIN     → 0 rows
+tvrtka_naziv=%KOESTLIN%   → the company
+tvrtka_naziv=%koestlin%   → the company (matching is case-insensitive)
+```
+
+This is the same class of trap as the e-Oglasna filter, failing the other way. e-Oglasna returns everything and looks like it worked; here you get an empty result that reads as a fact about the world — "no such company" about a company that exists, which is the worse of the two answers to hand a lawyer. The server wraps a bare term in `%…%` and passes through anything containing `%`, and there is a live test pinning all three cases.
+
+Two smaller things that produce wrong output rather than no output:
+
+- **`naznaka_imena` is not a suffix.** It is the distinguishing designation and it repeats part of the name — for MBS 010000162 the pair is `("KOESTLIN dioničko društvo,tvornica keksa i vafla", "KOESTLIN")`. Concatenating them invents a company name that no register ever issued. The full name is `ime` alone.
+- **`postupak` is always present**, and code 1 reads "Bez postupka" — no proceeding. Rendering it verbatim puts a bankruptcy-shaped alarm on every healthy company. The live code list is 1 Bez postupka, 2 Stečaj, 3 Likvidacija, 4–7 the predstečaj stages.
 
 ---
 

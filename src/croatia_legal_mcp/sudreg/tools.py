@@ -157,6 +157,23 @@ async def get_subject(
     return fmt.render_subject(subject, history=include_history)
 
 
+def _name_pattern(name: str) -> str:
+    """Turn a name fragment into what `tvrtka_naziv` actually wants.
+
+    Verified against the live API on 2026-08-31: `tvrtka_naziv` is a SQL
+    LIKE pattern with **no implicit wildcards**. `KOESTLIN` returns nothing;
+    `%KOESTLIN%` returns the company. Matching is case-insensitive, so only
+    the wildcards need adding.
+
+    This is the same class of trap as the e-Oglasna filter, failing the
+    other way: instead of returning everything it returns nothing, and
+    "no such company" about a company that exists is the worse answer of
+    the two. A term that already contains % is passed through, so a caller
+    who knows what it is doing can anchor a search.
+    """
+    return name if "%" in name else f"%{name}%"
+
+
 async def find_subject(
     name: str,
     only_active: bool = True,
@@ -171,7 +188,7 @@ async def find_subject(
     body, _ = await client.get(
         SUBJECTS,
         {
-            "tvrtka_naziv": name,
+            "tvrtka_naziv": _name_pattern(name),
             "only_active": 1 if only_active else 0,
             "limit": limit + 1,
         },

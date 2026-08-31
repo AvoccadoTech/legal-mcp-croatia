@@ -191,20 +191,29 @@ class Subject(BaseModel):
 
     @property
     def name(self) -> str:
-        """Full registered name (tvrtka), with its qualifier if present."""
+        """The full registered name.
+
+        Only `ime`. `naznaka_imena` is *not* a suffix to append — it is the
+        distinguishing designation, and it repeats part of the name: for
+        MBS 010000162 the pair is
+        ("KOESTLIN dioničko društvo,tvornica keksa i vafla", "KOESTLIN").
+        Joining them produces a name no register ever issued.
+        """
         if not self.tvrtka:
             return self.tvrtka_kod_brisanja or "—"
-        ime = self.tvrtka.get("ime") or ""
-        naznaka = self.tvrtka.get("naznaka_imena") or ""
-        return " ".join(part for part in (ime, naznaka) if part) or "—"
+        return self.tvrtka.get("ime") or self.tvrtka_kod_brisanja or "—"
+
+    @property
+    def designation(self) -> str | None:
+        """`naznaka_imena` — the distinguishing part of the name."""
+        return (self.tvrtka or {}).get("naznaka_imena") or None
 
     @property
     def short_name(self) -> str | None:
+        """The registered short name (skraćena tvrtka), e.g. KOESTLIN d.d."""
         if not self.skracena_tvrtka:
             return None
-        ime = self.skracena_tvrtka.get("ime") or ""
-        naznaka = self.skracena_tvrtka.get("naznaka_imena") or ""
-        return " ".join(part for part in (ime, naznaka) if part) or None
+        return self.skracena_tvrtka.get("ime") or None
 
     @property
     def is_active(self) -> bool:
@@ -212,15 +221,25 @@ class Subject(BaseModel):
 
     @property
     def proceeding(self) -> str | None:
-        """Bankruptcy, liquidation or similar, if one is running."""
+        """Bankruptcy, liquidation or pre-bankruptcy, if one is running.
+
+        `postupak` is always present and code 1 reads "Bez postupka" — no
+        proceeding. Returning that string as if it were one would put a
+        bold alarm on every healthy company, so it maps to None.
+
+        The live code list (/vrste_postupaka) is: 1 Bez postupka, 2 Stečaj,
+        3 Likvidacija, 4 Pokrenuta predstečajna nagodba, 5 Odobrena
+        predstečajna nagodba, 6 Otvoren predstečaj, 7 Potvrđen predstečajni
+        sporazum.
+        """
         if not self.postupak:
             return None
         kind = self.postupak.get("postupak")
         if isinstance(kind, dict):
-            kind = kind.get("znacenje")
-        if not kind:
+            kind = kind.get("znacenje") or kind.get("naziv")
+        if not kind or str(kind).strip().lower() == "bez postupka":
             return None
-        date = self.postupak.get("datum_stecaja")
+        date = (self.postupak.get("datum_stecaja") or "")[:10]
         return f"{kind} (od {date})" if date else str(kind)
 
     @property
@@ -228,20 +247,34 @@ class Subject(BaseModel):
         if not self.pravni_oblik:
             return None
         vrsta = self.pravni_oblik.get("vrsta_pravnog_oblika")
-        if isinstance(vrsta, dict):
-            return vrsta.get("znacenje") or vrsta.get("naziv")
-        return str(vrsta) if vrsta else None
+        if not isinstance(vrsta, dict):
+            return str(vrsta) if vrsta else None
+        # The live shape is {sifra, naziv, kratica}; `znacenje` is what the
+        # other code lists use, so accept either.
+        naziv = vrsta.get("naziv") or vrsta.get("znacenje")
+        kratica = vrsta.get("kratica")
+        if naziv and kratica and kratica not in naziv:
+            return f"{naziv} ({kratica})"
+        return naziv or kratica
+
+    @property
+    def emails(self) -> list[str]:
+        rows = self.email_adrese
+        if isinstance(rows, dict):
+            rows = [rows]
+        if not isinstance(rows, list):
+            return []
+        return [r["adresa"] for r in rows if isinstance(r, dict) and r.get("adresa")]
 
     @property
     def seat(self) -> str | None:
         s = self.sjediste
         if not s:
             return None
-        street = " ".join(
-            str(part)
-            for part in (s.get("ulica"), s.get("kucni_broj"), s.get("kucni_podbroj"))
-            if part
-        )
+        # kucni_podbroj is the letter in "Slavonska cesta 2a" — it joins the
+        # house number without a space.
+        number = f"{s.get('kucni_broj') or ''}{s.get('kucni_podbroj') or ''}".strip()
+        street = " ".join(part for part in (s.get("ulica"), number) if part)
         place = " ".join(
             str(part)
             for part in (s.get("postanski_broj"), s.get("naziv_naselja"))

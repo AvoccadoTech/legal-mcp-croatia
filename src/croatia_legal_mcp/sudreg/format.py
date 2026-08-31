@@ -7,7 +7,13 @@ watchlist report ends with the line the caller writes to its own file.
 
 from __future__ import annotations
 
-from .models import Subject, WatchEntry
+from datetime import datetime
+
+from .models import Subject, WatchEntry, normalise_mbs
+
+# An old company can carry dozens of status entries, each a paragraph.
+STATUS_ENTRIES = 6
+STATUS_TEXT = 160
 
 NOT_A_LAWYER = (
     "The register records what was filed. It does not say whether a filing "
@@ -20,6 +26,29 @@ NO_PERSONS = (
     "Representation has to be read from a court extract (izvadak) or the "
     "Registar stvarnih vlasnika."
 )
+
+
+def _when(value: str | None) -> str:
+    """Timestamps arrive ISO with a T; the time matters here, the T does not."""
+    return (value or "—").replace("T", " ")[:19]
+
+
+def _age(value: str | None) -> str:
+    """How old the snapshot is, because the answer depends on it.
+
+    Open data is copied at 19:00 on working days, so on a Monday morning
+    the freshest snapshot is Friday. A lawyer asking whether a counterparty
+    is in bankruptcy needs that on the page, not in a footnote.
+    """
+    when = _when(value)
+    try:
+        taken = datetime.fromisoformat((value or "")[:19])
+    except ValueError:
+        return when
+    days = (datetime.now() - taken).days
+    if days <= 0:
+        return f"{when} (today)"
+    return f"{when} ({days} day{'s' if days > 1 else ''} ago)"
 
 
 def _identity(subject: Subject) -> list[str]:
@@ -35,8 +64,11 @@ def _identity(subject: Subject) -> list[str]:
         lines.append(f"- {' · '.join(ids)}")
     if subject.legal_form:
         lines.append(f"- legal form: {subject.legal_form}")
+    # "Active" here means still entered in the register, not trading and
+    # not solvent — a company in stečaj keeps status 1 for years. Saying
+    # "active" next to "proceeding: Stečaj" invites exactly the wrong read.
     lines.append(
-        f"- status: {'active' if subject.is_active else 'inactive / struck off'}"
+        f"- register status: {'registered' if subject.is_active else 'struck off'}"
     )
     if subject.proceeding:
         lines.append(f"- **proceeding: {subject.proceeding}**")
@@ -46,12 +78,16 @@ def _identity(subject: Subject) -> list[str]:
         lines.append("- this subject is a liquidation estate (likvidacijska masa)")
     if subject.seat:
         lines.append(f"- seat: {subject.seat}")
+    if subject.emails:
+        lines.append(f"- registered email: {', '.join(subject.emails)}")
     if subject.court:
         lines.append(f"- registry court: {subject.court}")
+    # Dates arrive as full timestamps ("1992-12-31T00:00:00"); the time
+    # is always midnight and means nothing.
     if subject.datum_osnivanja:
-        lines.append(f"- founded: {subject.datum_osnivanja}")
+        lines.append(f"- founded: {subject.datum_osnivanja[:10]}")
     if subject.datum_brisanja:
-        lines.append(f"- struck off: {subject.datum_brisanja}")
+        lines.append(f"- struck off: {subject.datum_brisanja[:10]}")
     return lines
 
 
@@ -68,20 +104,42 @@ def render_subject(subject: Subject, *, history: bool = False) -> str:
             amount = capital.get("iznos")
             currency = capital.get("valuta")
             if isinstance(currency, dict):
-                currency = currency.get("valuta") or currency.get("znacenje")
-            lines.append(f"- {amount:,} {currency or ''}".rstrip())
+                # Live shape is {sifra, naziv}; other code lists use znacenje.
+                currency = (
+                    currency.get("naziv")
+                    or currency.get("kratica")
+                    or currency.get("znacenje")
+                )
+            rendered = f"{amount:,}" if isinstance(amount, (int, float)) else str(amount)
+            lines.append(f"- {rendered} {currency or ''}".rstrip())
 
     if subject.statusni_postupci:
-        lines += ["", "## Status proceedings (mergers, divisions, transformations)", ""]
-        for proceeding in subject.statusni_postupci:
+        # Not only mergers: this table also carries statute adoptions and
+        # amendments, which is what most companies actually have here. An
+        # old company accumulates dozens, each with a paragraph of text, so
+        # the recent end is shown and the rest is counted. Rows are ordered
+        # by statusni_postupak_rbr, which runs oldest to newest.
+        entries = subject.statusni_postupci
+        shown = entries[-STATUS_ENTRIES:]
+        omitted = len(entries) - len(shown)
+        heading = "## Registered status entries"
+        if omitted:
+            heading += f" — {len(shown)} most recent of {len(entries)}"
+        lines += ["", heading, ""]
+        for proceeding in reversed(shown):
             kind = proceeding.get("vrsta_statusnog_postupka")
             if isinstance(kind, dict):
-                kind = kind.get("znacenje") or kind.get("naziv")
-            bits = [str(kind or "—")]
+                kind = kind.get("naziv") or kind.get("znacenje")
+            bits = [str(kind or "—").rstrip(":")]
             if proceeding.get("datum_rjesenja"):
-                bits.append(f"decision {proceeding['datum_rjesenja']}")
+                bits.append(f"decision {proceeding['datum_rjesenja'][:10]}")
             if proceeding.get("poslovni_broj_rjesenja"):
                 bits.append(proceeding["poslovni_broj_rjesenja"])
+            text = " ".join((proceeding.get("tekst") or "").split())
+            if text:
+                bits.append(
+                    text if len(text) <= STATUS_TEXT else text[:STATUS_TEXT] + "…"
+                )
             lines.append(f"- {' · '.join(bits)}")
 
     if subject.gfi:
@@ -94,7 +152,7 @@ def render_subject(subject: Subject, *, history: bool = False) -> str:
                 kind = kind.get("znacenje") or kind.get("naziv")
             lines.append(
                 f"- {filing.get('godina_izvjestaja', '—')}: {kind or 'filing'}"
-                f" (delivered {filing.get('datum_dostave', '—')})"
+                f" (delivered {(filing.get('datum_dostave') or '—')[:10]})"
             )
         lines.append("")
         lines.append(
@@ -107,7 +165,7 @@ def render_subject(subject: Subject, *, history: bool = False) -> str:
 
     lines += ["", "## Last change", ""]
     lines.append(
-        f"- {subject.vrijeme_zadnje_izmjene or '—'} · SCN "
+        f"- {_when(subject.vrijeme_zadnje_izmjene)} · SCN "
         f"`{subject.scn_zadnje_izmjene}`"
     )
     lines.append(
@@ -120,7 +178,7 @@ def render_subject(subject: Subject, *, history: bool = False) -> str:
         for change in sorted(
             subject.promjene, key=lambda c: c.scn or 0, reverse=True
         )[:20]:
-            lines.append(f"- {change.vrijeme or '—'} · SCN `{change.scn}`")
+            lines.append(f"- {_when(change.vrijeme)} · SCN `{change.scn}`")
 
     lines += ["", NO_PERSONS, "", NOT_A_LAWYER]
     return "\n".join(lines)
@@ -131,9 +189,10 @@ def render_candidates(rows: list[dict], name: str, truncated: bool) -> str:
     if not rows:
         return (
             f'No subject matches "{name}".\n\n'
-            "The register matches on the registered name, not a trading name "
-            "or a brand. Try a distinctive fragment of the full name, or "
-            "search by OIB instead."
+            "The register matches the registered name (tvrtka), not a "
+            "trading name or a brand — a company known as one thing may be "
+            "registered as another. Try a distinctive fragment of the full "
+            "registered name, or search by OIB instead."
         )
     lines = [
         f'**{len(rows)} subject(s)** whose registered name matches "{name}".',
@@ -144,10 +203,11 @@ def render_candidates(rows: list[dict], name: str, truncated: bool) -> str:
         summary = row["summary"]
         title = subject.name if subject else "(name not resolved)"
         lines.append(f"### {title}")
-        bits = [f"MBS {summary.mbs}"]
+        # Show the padded form get_subject uses, so the two agree.
+        bits = [f"MBS {normalise_mbs(summary.mbs)}"]
         if summary.oib:
             bits.append(f"OIB {summary.oib}")
-        bits.append("active" if summary.status == 1 else "inactive")
+        bits.append("registered" if summary.status == 1 else "struck off")
         lines.append(" · ".join(bits))
         if subject and subject.proceeding:
             lines.append(f"**proceeding: {subject.proceeding}**")
@@ -187,9 +247,10 @@ def render_watchlist(
     if snapshot_id:
         header += (
             f"\n\nRegister snapshot `{snapshot_id}`"
-            f"{f' taken {snapshot_time}' if snapshot_time else ''}. "
+            f"{f' taken {_age(snapshot_time)}' if snapshot_time else ''}. "
             "The register is copied for open data once each working day, so "
-            "a change filed today may not appear until tomorrow."
+            "a change filed today may not appear until tomorrow — and over a "
+            "weekend the freshest snapshot is three days old."
         )
     lines = [header, ""]
 
@@ -203,10 +264,10 @@ def render_watchlist(
                 f"{f' · OIB {subject.potpuni_oib or subject.oib}' if subject.oib else ''}"
             )
             lines.append(
-                f"changed {subject.vrijeme_zadnje_izmjene or '—'} · SCN "
+                f"changed {_when(subject.vrijeme_zadnje_izmjene)} · SCN "
                 f"`{entry.last_seen_scn}` → `{subject.scn_zadnje_izmjene}`"
             )
-            state = ["active" if subject.is_active else "**inactive / struck off**"]
+            state = ["registered" if subject.is_active else "**struck off**"]
             if subject.proceeding:
                 state.append(f"**{subject.proceeding}**")
             lines.append("now: " + " · ".join(state))
@@ -276,10 +337,11 @@ def render_snapshots(snapshots: list) -> str:
         "so a reader can pin a run to one consistent state.",
         "",
     ]
-    for snapshot in snapshots:
+    # The service returns them unordered; staleness 1 is the newest.
+    for snapshot in sorted(snapshots, key=lambda s: s.staleness or 99):
         lines.append(
-            f"- `{snapshot.id}` — taken {snapshot.timestamp or '—'}, available "
-            f"until {snapshot.available_until or '—'}"
-            f"{' (latest)' if snapshot.staleness == 1 else ''}"
+            f"- `{snapshot.id}` — taken {_age(snapshot.timestamp)}, kept until "
+            f"at least {_when(snapshot.available_until)}"
+            f"{' — **latest**' if snapshot.staleness == 1 else ''}"
         )
     return "\n".join(lines)
